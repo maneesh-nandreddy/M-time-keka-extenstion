@@ -1,185 +1,47 @@
-// // background.js
-// // Service worker context
-
-// const TARGET_HOURS = 8.25; // 8h 15m target
-
-// let cachedToken = null;
-
-// // Keep token in memory + storage
-// chrome.runtime.onMessage.addListener((message, sender, sendResponse) => {
-//   if (message?.type === "SAVE_TOKEN" && message.token) {
-//     cachedToken = message.token;
-//     chrome.storage.local.set({ token: cachedToken }).catch(() => {});
-//     console.debug("[keka-ext-bg] token saved");
-//   }
-
-//   if (message?.type === "GET_HOURS") {
-//     fetchKekaData()
-//       .then(res => sendResponse(res))
-//       .catch(err => sendResponse({ error: err.message || String(err) }));
-//     // tell Chrome we'll call sendResponse asynchronously
-//     return true;
-//   }
-// });
-
-// chrome.runtime.onMessage.addListener((message, sender, sendResponse) => {
-//   if (message.type === "SAVE_TOKEN") {
-//     cachedToken = message.token;
-//     chrome.storage.local.set({ token: cachedToken });
-//     return;
-//   }
-
-//   if (message?.type === "GET_DATA") {
-//     Promise.all([fetchKekaData(), fetchProfile()])
-//       .then(([hours, profile]) => sendResponse({ hours, profile }))
-//       .catch(err => sendResponse({ error: err.message }));
-//     return true;
-//   }
-// });
-
-
-// // helper to get token (from memory or storage)
-// async function getToken() {
-//   if (cachedToken) return cachedToken;
-//   const result = await chrome.storage.local.get(["token"]);
-//   cachedToken = result?.token || null;
-//   return cachedToken;
-// }
-
-// async function fetchKekaData() {
-//   const token = await getToken();
-//   if (!token) throw new Error("No token found. Open Keka and refresh the page.");
-
-//   const url = "https://niruthi.keka.com/k/attendance/api/mytime/attendance/summary";
-//   const resp = await fetch(url, {
-//     headers: {
-//       Authorization: `Bearer ${token}`
-//     }
-//   });
-
-//   if (!resp.ok) {
-//     throw new Error(`API error ${resp.status}`);
-//   }
-
-//   const json = await resp.json();
-//   const data = json?.data || [];
-//   if (!Array.isArray(data) || data.length === 0) {
-//     throw new Error("No attendance data found");
-//   }
-
-//   // last record among 31 (or available)
-//   const lastRecord = data[data.length - 1];
-
-//   // baseline fields
-//   let totalHours = parseFloat(lastRecord?.totalEffectiveHours || 0); // decimal hours
-//   const pretty = lastRecord?.effectiveHoursInHHMM || null;
-
-//   // handle originalTimeEntries and last punch
-//   const entries = Array.isArray(lastRecord?.originalTimeEntries) ? lastRecord.originalTimeEntries : [];
-//   const lastEntry = entries.length ? entries[entries.length - 1] : null;
-
-//   let stayTill = null;
-//   let isCurrentlyIn = false;
-//   let lastPunchTimestamp = null;
-
-//   if (lastEntry) {
-//     lastPunchTimestamp = lastEntry.timestamp || lastEntry.actualTimestamp || null;
-//     const punchStatus = lastEntry.originalPunchStatus;
-//     // spec: if originalPunchStatus === 0 => punched-in (inside)
-//     if (punchStatus === 0) {
-//       isCurrentlyIn = true;
-//       // add live time since last punch to totalHours
-//       try {
-//         const lastTime = new Date(lastPunchTimestamp);
-//         if (!isNaN(lastTime)) {
-//           const now = new Date();
-//           const diffMs = now - lastTime;
-//           const diffHours = diffMs / (1000 * 60 * 60);
-//           totalHours = totalHours + diffHours;
-//         }
-//       } catch (e) {
-//         console.warn("[keka-ext-bg] error computing live diff", e);
-//       }
-//     }
-//   }
-
-//   // NEW: gross hours
-//   let grossHours = parseFloat(lastRecord?.totalGrossHours || 0);
-//   const grossPretty = lastRecord?.grossHoursInHHMM || null;
-
-//   // Live update for gross hours too (if currently punched in)
-//   if (isCurrentlyIn && lastPunchTimestamp) {
-//     try {
-//       const lastTime = new Date(lastPunchTimestamp);
-//       if (!isNaN(lastTime)) {
-//         const now = new Date();
-//         const diffMs = now - lastTime;
-//         const diffHours = diffMs / (1000 * 60 * 60);
-//         grossHours = grossHours + diffHours;
-//       }
-//     } catch (e) {
-//       console.warn("[keka-ext-bg] error computing gross live", e);
-//     }
-//   }
-
-
-//   // compute stayTill only if currently in and still haven't reached target
-//   if (isCurrentlyIn) {
-//     const remaining = TARGET_HOURS - totalHours;
-//     if (remaining > 0) {
-//       const leaveTime = new Date(Date.now() + remaining * 60 * 60 * 1000);
-//       // formatted: hh:mm AM/PM (locale)
-//       stayTill = leaveTime.toLocaleTimeString([], { hour: "2-digit", minute: "2-digit" });
-//     } else {
-//       stayTill = "Done";
-//     }
-//   } else {
-//     stayTill = "Not clocked in";
-//   }
-
-//   // return numbers and pretty formats
-//   return {
-//     hours: Number(totalHours.toFixed(3)),
-//     pretty: pretty || `${Math.floor(totalHours)}h ${Math.round((totalHours % 1) * 60)}m`,
-//     stayTill,
-//     isCurrentlyIn,
-//     lastPunchTimestamp,
-//     gross: Number(grossHours.toFixed(3)),            // NEW
-//     grossPretty: grossPretty || `${Math.floor(grossHours)}h ${Math.round((grossHours % 1) * 60)}m` // NEW
-//   };
-// }
-
-// async function fetchProfile() {
-//   const token = await getToken();
-//   if (!token) throw new Error("No token found (profile).");
-
-//   const url = "https://niruthi.keka.com/k/default/api/me/publicprofile";
-
-//   const resp = await fetch(url, {
-//     headers: { Authorization: `Bearer ${token}` }
-//   });
-
-//   if (!resp.ok) throw new Error("Profile API error");
-
-//   const json = await resp.json();
-//   const d = json.data;
-
-//   return {
-//     name: d.displayName,
-//     initials: d.displayName?.[0] || "U",
-//     employeeId: d.employeeNumber,
-//     jobTitle: d.jobTitle,
-//     manager: d.reportingManager,
-//     image: d.profileImageUrl
-//       ? `https://niruthi.keka.com/${d.profileImageUrl}`
-//       : null
-//   };
-// }
-
-
-// background.js (MV3 safe)
-const TARGET_HOURS = 8.25;
+// background.js (MV3 service worker)
+const TARGET_HOURS = 8.25; // 8h 15m
 let cachedToken = null;
+
+const AUTH_MSG = "Session expired. Open Keka once to refresh.";
+
+class AuthError extends Error {
+  constructor(msg = AUTH_MSG) {
+    super(msg);
+    this.name = "AuthError";
+  }
+}
+
+// Drop an expired/invalid token so we stop hammering the API with it.
+async function clearToken() {
+  cachedToken = null;
+  try { await chrome.storage.local.remove("token"); } catch (e) { /* ignore */ }
+}
+
+// Throws AuthError (and clears the token) on 401/403.
+async function checkAuth(resp) {
+  if (resp.status === 401 || resp.status === 403) {
+    await clearToken();
+    throw new AuthError();
+  }
+}
+
+// Periodic background check so the celebration fires even if the popup
+// is never opened right at the 8h15m mark.
+chrome.alarms.create("keka-hours-check", { periodInMinutes: 2 });
+chrome.alarms.onAlarm.addListener(alarm => {
+  if (alarm.name !== "keka-hours-check") return;
+  (async () => {
+    try {
+      const token = await getToken();
+      if (!token) return;
+      const hours = await fetchKekaData();
+      await maybeCelebrate(hours);
+    } catch (err) {
+      // silent: token missing/expired or transient network error
+      if (!(err instanceof AuthError)) console.warn("[keka-bg] alarm check failed:", err.message);
+    }
+  })();
+});
 
 chrome.runtime.onMessage.addListener((message, sender, sendResponse) => {
   (async () => {
@@ -196,15 +58,16 @@ chrome.runtime.onMessage.addListener((message, sender, sendResponse) => {
           fetchKekaData(),
           fetchProfile()
         ]);
-        // Background sync salary data if possible
-
+        maybeCelebrate(hours).catch(e => console.warn("[keka-bg] celebrate error", e));
         sendResponse({ hours, profile });
         return;
       }
 
       sendResponse({ error: "Unknown message type" });
     } catch (err) {
-      console.error("[keka-bg-error]", err);
+      // Expected states (expired/missing token) are not real errors.
+      if (err instanceof AuthError) console.warn("[keka-bg]", err.message);
+      else console.warn("[keka-bg] request failed:", err);
       sendResponse({ error: err.message || String(err) });
     }
   })();
@@ -221,13 +84,14 @@ async function getToken() {
 
 async function fetchKekaData() {
   const token = await getToken();
-  if (!token) throw new Error("No token found. Open Keka once.");
+  if (!token) throw new AuthError("No token found. Open Keka once.");
 
   const resp = await fetch(
     "https://niruthi.keka.com/k/attendance/api/mytime/attendance/summary",
     { headers: { Authorization: `Bearer ${token}` } }
   );
 
+  await checkAuth(resp);
   if (!resp.ok) throw new Error(`Attendance API ${resp.status}`);
 
   const json = await resp.json();
@@ -291,11 +155,17 @@ async function fetchKekaData() {
         : "Done ✅";
   }
 
+  // 🚶 Break = time elapsed today that wasn't counted as effective work
+  // (gross span minus actual worked time).
+  const breakHours = Math.max(0, gross - total);
+
   return {
     hours: +total.toFixed(3),
     gross: +gross.toFixed(3),
+    breakHours: +breakHours.toFixed(3),
     pretty: toHHMM(total),
     grossPretty: toHHMM(gross),
+    breakPretty: toHHMM(breakHours),
     stayTill,
     isCurrentlyIn: isIn,
     lastPunchIn: lastPunchIn?.toISOString() || null,
@@ -305,7 +175,197 @@ async function fetchKekaData() {
   };
 }
 
+// ---- Target-reached celebration (confetti blast on whichever tab is active) ----
 
+function todayKey() {
+  const d = new Date();
+  return `${d.getFullYear()}-${d.getMonth() + 1}-${d.getDate()}`;
+}
+
+async function maybeCelebrate(hours) {
+  if (!hours || typeof hours.hours !== "number") return;
+  console.log(`[keka-bg] hours=${hours.hours.toFixed(3)} target=${TARGET_HOURS.toFixed(3)}`);
+  if (hours.hours < TARGET_HOURS) return;
+
+  const { celebratedOn } = await chrome.storage.local.get("celebratedOn");
+  const today = todayKey();
+  if (celebratedOn === today) return; // already blasted today
+
+  // Only mark today as "celebrated" once the blast actually fires on a real
+  // tab — otherwise (e.g. the active tab is chrome://extensions while you're
+  // debugging) we'd silently burn the one-per-day flag with no confetti shown.
+  const fired = await blastConfettiOnActiveTab();
+  if (fired) {
+    await chrome.storage.local.set({ celebratedOn: today });
+    console.log("[keka-bg] confetti fired");
+  } else {
+    console.warn("[keka-bg] confetti NOT fired — no eligible tab found, will retry next check");
+  }
+}
+
+async function getBlastTargetTab() {
+  // Prefer the active tab of the last focused *normal* browser window
+  // (this excludes the extension's own popup window).
+  try {
+    const win = await chrome.windows.getLastFocused({ windowTypes: ["normal"] });
+    const [activeTab] = await chrome.tabs.query({ active: true, windowId: win.id });
+    if (activeTab && activeTab.id && /^https?:/.test(activeTab.url || "")) return activeTab;
+  } catch (err) {
+    // ignore and fall through to the broader search below
+  }
+
+  // Fallback: any active tab, in any window, that's a real http(s) page.
+  const activeTabs = await chrome.tabs.query({ active: true });
+  const httpActive = activeTabs.find(t => t.id && /^https?:/.test(t.url || ""));
+  if (httpActive) return httpActive;
+
+  // Last resort: the KEKA tab itself, even if it's not focused right now.
+  const [kekaTab] = await chrome.tabs.query({ url: "https://*.keka.com/*" });
+  return kekaTab || null;
+}
+
+async function blastConfettiOnActiveTab() {
+  try {
+    const tab = await getBlastTargetTab();
+    if (!tab || !tab.id) return false;
+
+    const soundUrl = chrome.runtime.getURL("sounds/dragon-studio-wow-423653.mp3");
+
+    await chrome.scripting.executeScript({
+      target: { tabId: tab.id },
+      func: confettiBlastInPage,
+      args: [soundUrl]
+    });
+    return true;
+  } catch (err) {
+    console.warn("[keka-bg] confetti injection failed", err);
+    return false;
+  }
+}
+
+// Injected into the page. Must be self-contained (no outside references other
+// than the `soundUrl` arg chrome.scripting passes in).
+// Fires 3 staggered confetti waves, each with the celebration sound played
+// at full volume, spanning ~3-4 seconds before everything fades out.
+function confettiBlastInPage(soundUrl) {
+  if (document.getElementById("__keka_confetti_root")) return; // avoid double-fire
+
+  const COLORS = ["#ff4d6d", "#ffd23f", "#06d6a0", "#118ab2", "#a06cd5", "#ff8c42"];
+  const WAVES = 3;
+  const PER_WAVE = 70;
+  const WAVE_GAP_MS = 1300; // time between successive blasts
+  const TAIL_MS = 1900; // extra fall/fade time after the last wave
+  const TOTAL_MS = (WAVES - 1) * WAVE_GAP_MS + TAIL_MS;
+
+  const canvas = document.createElement("canvas");
+  canvas.id = "__keka_confetti_root";
+  canvas.style.cssText =
+    "position:fixed;inset:0;width:100vw;height:100vh;z-index:2147483647;pointer-events:none;";
+  canvas.width = window.innerWidth;
+  canvas.height = window.innerHeight;
+  document.documentElement.appendChild(canvas);
+
+  const ctx = canvas.getContext("2d");
+  let W = canvas.width, H = canvas.height;
+
+  let pieces = [];
+  function spawnWave() {
+    for (let i = 0; i < PER_WAVE; i++) {
+      const fromLeft = Math.random() < 0.5;
+      pieces.push({
+        x: fromLeft ? -10 : W + 10,
+        y: H * (0.3 + Math.random() * 0.45),
+        vx: (fromLeft ? 1 : -1) * (6 + Math.random() * 10),
+        vy: -(8 + Math.random() * 10),
+        g: 0.28 + Math.random() * 0.12,
+        size: 5 + Math.random() * 6,
+        color: COLORS[(Math.random() * COLORS.length) | 0],
+        rot: Math.random() * Math.PI,
+        vr: (Math.random() - 0.5) * 0.4,
+        shape: Math.random() < 0.5 ? "rect" : "circle"
+      });
+    }
+  }
+
+  // ---- celebration sound: play the real audio file at full volume ----
+  function playCelebrationSound() {
+    if (!soundUrl) return;
+    try {
+      const audio = new Audio(soundUrl);
+      audio.volume = 1.0;
+      // Autoplay needs the tab to already have some user interaction;
+      // if it's blocked, just skip the sound and keep the confetti going.
+      audio.play().catch(() => { });
+    } catch (err) {
+      // audio is best-effort only; never block the visual blast on it
+    }
+  }
+
+  const start = performance.now();
+  let rafId = null;
+  let waveIdx = 0;
+
+  function maybeSpawnWaves(elapsed) {
+    while (waveIdx < WAVES && elapsed >= waveIdx * WAVE_GAP_MS) {
+      spawnWave();
+      playCelebrationSound();
+      waveIdx++;
+    }
+  }
+
+  function frame(now) {
+    const elapsed = now - start;
+    maybeSpawnWaves(elapsed);
+
+    ctx.clearRect(0, 0, W, H);
+
+    const fadeStart = TOTAL_MS - 800;
+    const alpha = elapsed > fadeStart ? Math.max(0, 1 - (elapsed - fadeStart) / 800) : 1;
+
+    for (const p of pieces) {
+      p.vy += p.g;
+      p.x += p.vx;
+      p.y += p.vy;
+      p.rot += p.vr;
+
+      ctx.save();
+      ctx.globalAlpha = alpha;
+      ctx.translate(p.x, p.y);
+      ctx.rotate(p.rot);
+      ctx.fillStyle = p.color;
+      if (p.shape === "rect") {
+        ctx.fillRect(-p.size / 2, -p.size / 3, p.size, p.size * 0.6);
+      } else {
+        ctx.beginPath();
+        ctx.arc(0, 0, p.size / 2, 0, Math.PI * 2);
+        ctx.fill();
+      }
+      ctx.restore();
+    }
+
+    if (elapsed < TOTAL_MS) {
+      rafId = requestAnimationFrame(frame);
+    } else {
+      cleanup();
+    }
+  }
+
+  function cleanup() {
+    if (rafId) cancelAnimationFrame(rafId);
+    canvas.remove();
+    window.removeEventListener("resize", onResize);
+  }
+
+  function onResize() {
+    W = canvas.width = window.innerWidth;
+    H = canvas.height = window.innerHeight;
+  }
+  window.addEventListener("resize", onResize);
+
+  rafId = requestAnimationFrame(frame);
+  // Safety net in case rAF stalls on a backgrounded tab
+  setTimeout(cleanup, TOTAL_MS + 1200);
+}
 
 function toHHMM(decimal) {
   const h = Math.floor(decimal);
@@ -315,13 +375,14 @@ function toHHMM(decimal) {
 
 async function fetchProfile() {
   const token = await getToken();
-  if (!token) throw new Error("No token found (profile)");
+  if (!token) throw new AuthError("No token found. Open Keka once.");
 
   const resp = await fetch(
     "https://niruthi.keka.com/k/default/api/me/publicprofile",
     { headers: { Authorization: `Bearer ${token}` } }
   );
 
+  await checkAuth(resp);
   if (!resp.ok) throw new Error("Profile API error");
 
   const d = (await resp.json()).data;
